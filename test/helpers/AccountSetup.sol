@@ -80,6 +80,14 @@ abstract contract AccountSetup is Test {
     }
 
     function _base() internal {
+        _deployBase();
+        owner = vm.addr(OWNER_KEY);
+        other = vm.addr(OTHER_KEY);
+        _prefund(_ecdsa(owner));
+    }
+
+    /// @dev Shared deployments only. A test can start with a non-ECDSA signer from the outset.
+    function _deployBase() internal {
         vm.etch(
             CREATE2_FACTORY,
             hex"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
@@ -93,9 +101,10 @@ abstract contract AccountSetup is Test {
         ecdsaVerifier = IERC7913SignatureVerifier(_deploy("Verifiers.sol:Secp256k1Verifier", ""));
         sphincsVerifier = IERC7913SignatureVerifier(_deploy("Verifiers.sol:SphincsVerifier", ""));
         marker = new Marker();
-        owner = vm.addr(OWNER_KEY);
-        other = vm.addr(OTHER_KEY);
-        proxy = issuer.getAddress(_ecdsa(owner));
+    }
+
+    function _prefund(Signer memory initial) internal {
+        proxy = issuer.getAddress(initial);
         account = AccountModular(payable(proxy));
         vm.deal(proxy, 5 ether);
     }

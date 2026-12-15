@@ -49,7 +49,7 @@ contract StaticInstructions {
     }
 }
 
-/// @dev EIP-8141 at ethereum/EIPs 7dbd3287, single ECDSA PROOF, optional DEFAULT,
+/// @dev EIP-8141 at ethereum/EIPs 7dbd3287, single PROOF, optional DEFAULT,
 /// self VERIFY and one SENDER. No client, multidimensional gas accounting or fee collection.
 abstract contract FrameSetup is AccountSetup {
     using RLP for RLP.Encoder;
@@ -77,7 +77,13 @@ abstract contract FrameSetup is AccountSetup {
     function _setupFrames() internal virtual override {
         super._setupFrames();
         model = new FrameModel();
-        vm.etch(SECP, type(Secp256k1VerifierModel).runtimeCode);
+        (address verifier,,) = _proofParams();
+        if (verifier == SECP) vm.etch(SECP, type(Secp256k1VerifierModel).runtimeCode);
+    }
+
+    /// @dev The proof target, execution budget and proof length are committed before signing.
+    function _proofParams() internal view virtual returns (address verifier, uint256 gasLimit, uint256 length) {
+        return (SECP, 6_000, 65);
     }
 
     function _frameHeader(uint256 mode, uint256 flags, address to, uint256 gasLimit, uint256 stateLimit)
@@ -94,9 +100,17 @@ abstract contract FrameSetup is AccountSetup {
     }
 
     function _frameHash(Request memory req) internal view returns (bytes32) {
-        // The proof frame commits to [claim, length], including the zero message for sig_hash.
-        RLP.Encoder memory elided = RLP.encoder().push(abi.encodePacked(req.key, bytes32(0))).push(uint256(65));
-        RLP.Encoder memory frames = RLP.encoder().push(_frameHeader(PROOF, 0, SECP, 6_000, 0).push(elided));
+        return keccak256(_frameTransaction(req, true));
+    }
+
+    function _frameTransaction(Request memory req, bool elideProof) internal view returns (bytes memory) {
+        (address verifier, uint256 gasLimit, uint256 length) = _proofParams();
+        bytes memory claim = abi.encodePacked(req.key, bytes32(0));
+        RLP.Encoder memory proof = _frameHeader(PROOF, 0, verifier, gasLimit, 0);
+        // The signing hash covers [claim, length]. The wire transaction carries claim || proof.
+        if (elideProof) proof.push(RLP.encoder().push(claim).push(length));
+        else proof.push(bytes.concat(claim, req.proof));
+        RLP.Encoder memory frames = RLP.encoder().push(proof);
         if (req.deploy.length != 0) {
             frames.push(_frameHeader(DEFAULT, 0, address(adapterFrames), 500_000, 1_500_000).push(req.deploy));
         }
@@ -114,7 +128,7 @@ abstract contract FrameSetup is AccountSetup {
             .push(frames)
             .push(fees)
             .push(RLP.encoder());
-        return keccak256(bytes.concat(hex"06", txData.encode()));
+        return bytes.concat(hex"06", txData.encode());
     }
 
     function _request(bytes memory deploy, bytes memory action, uint256 key)
@@ -145,9 +159,10 @@ abstract contract FrameSetup is AccountSetup {
     function processFrame(Request calldata req) external returns (bool, bytes memory) {
         require(msg.sender == address(this));
         require(req.nonce == vm.getNonce(proxy), WrongNonce());
-        require(req.proof.length == 65);
+        (address verifier,, uint256 length) = _proofParams();
+        require(req.proof.length == length);
         model.begin(proxy, _frameHash(req));
-        model.proofFrame(SECP, req.key, 0, req.proof);
+        model.proofFrame(verifier, req.key, 0, req.proof);
         if (req.deploy.length != 0) {
             vm.prank(FRAME_CALLER, FRAME_CALLER);
             (bool created, bytes memory result) = address(adapterFrames).call(req.deploy);

@@ -217,6 +217,23 @@ Deploy `FrameClaims(helper, proof, secpVerifier, sphincsVerifier)` with separate
 
 The [Cancun model](test/helpers/FrameSetup.sol) follows [EIP-8141 at 7dbd3287](https://github.com/ethereum/EIPs/blob/7dbd3287/EIPS/eip-8141.md). A failed VERIFY unwinds DEFAULT deployment. A failed SENDER consumes the protocol nonce and reverts that call. The model omits client fees and state-gas accounting. The [helper](src/examples/transports/frames/FrameHelper.yul) and [test creation code](test/fixtures/FrameCode.sol) come from [9b9fda7](https://github.com/ethereum/lean-account/tree/9b9fda777ffcbdd70bfe8a6920f2debe82c12895).
 
+#### Fresh smart account with only leanSPHINCS
+
+The [first-use test](test/LeanSphincsFrames.t.sol) starts with a test key and a prefunded CREATE2 address with no code and nonce zero. No ECDSA owner, EIP-7702 delegation or ERC-4337 EntryPoint is involved.
+
+1. The leanSPHINCS key signs the Bootloader `Execute` approval to migrate to `AccountModular` and install Frames. The approval goes into the DEFAULT frame.
+2. The same key signs the complete frame transaction. PROOF verifies `publicKey || signature`, DEFAULT deploys and migrates the proxy, VERIFY checks the claim and approves payment, and SENDER executes a call from the new account.
+3. A second transaction omits DEFAULT and needs only a fresh leanSPHINCS proof.
+
+```sh
+forge test --match-contract LeanSphincsFramesTest -vv
+uv run script/check-lean-sphincs-frames.py
+```
+
+Forge's test gas includes generating signatures in Solidity. The optional [replay](script/check-lean-sphincs-frames.py) runs the same signed transactions locally in the [pinned Ethereum execution specs](https://github.com/ethereum/execution-specs/tree/7577049e27dc1fb9bd1ea645e5df1cb584c72a50), with the real frame helper, fee collection and gas accounting.
+
+The test uses the deployed `claims.sphincsProof()` contract, not the draft native `0x81a3` verifier. It demonstrates execution, not public relay: the proof budget alone exceeds the [draft public validation limit](https://eips.ethereum.org/EIPS/eip-8141#structural-rules).
+
 ### ERC-7710
 
 Deploy [DelegationManager](src/examples/transports/DelegationManager.sol) once. Each account owner can register it as an executor using `TransportConfigs.erc7710(module7710, address(manager))`. The delegate calls [`redeemDelegations`](https://eips.ethereum.org/EIPS/eip-7710) on the manager. The manager verifies the current ERC-7913 signer, consumes `delegationNonce(proxy)` in its own storage and calls the proxy. The application sees the proxy as `msg.sender`.
