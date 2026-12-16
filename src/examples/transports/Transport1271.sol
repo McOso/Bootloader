@@ -11,6 +11,11 @@ contract Transport1271 is Transport, IERC1271 {
     function isValidSignature(bytes32 hash, bytes calldata signature) external view onlyDelegateCall returns (bytes4) {
         bytes32 digest =
             _typed(keccak256(abi.encode(ACCOUNT_SIGNATURE_TYPEHASH, _account().authorityHash(), msg.sender, hash)));
-        return _valid(digest, signature) ? IERC1271.isValidSignature.selector : INVALID_SIGNATURE;
+        return _validMessage(digest, signature) ? IERC1271.isValidSignature.selector : INVALID_SIGNATURE;
+    }
+
+    /// @dev Alternative proof encodings must authenticate the same account- and caller-bound digest.
+    function _validMessage(bytes32 digest, bytes calldata signature) internal view virtual returns (bool) {
+        return _valid(digest, signature);
     }
 }

@@ -39,10 +39,11 @@ bytes32 constant EXECUTION_TYPEHASH = keccak256("Execution(bytes32 state,bytes32
 uint256 constant EXECUTION_DATA_OFFSET = 4 + 3 * 32;
 bytes32 constant ATOMIC_BATCH_MODE = bytes32(bytes1(0x01));
 
-// EIP-8141 at 7dbd3287. Helper tags are one byte and parameter IDs are full words.
+// EIP-8141 at 2a8d5a46. Helper tags are one byte and parameter IDs are full words.
 library FrameConstants {
     address internal constant ENTRY_POINT = address(0xaa);
     address internal constant SECP256K1_VERIFIER = address(0x81a1);
+    address internal constant LEANSPHINCS_VERIFIER = address(0x81a3);
 
     uint8 internal constant TXPARAM = 0x01;
     uint8 internal constant FRAMEPARAM = 0x02;

@@ -3,8 +3,9 @@ pragma solidity ^0.8.28;
 
 import {FrameConstants} from "../../ExampleConstants.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
+import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 
-/// @dev EIP-8141 at 7dbd3287. FrameHelper.yul takes a one-byte tag followed by 32-byte words.
+/// @dev FrameHelper.yul takes a one-byte tag followed by 32-byte words.
 library Frames {
     function txParam(address helper, uint256 param) internal view returns (uint256) {
         return _read(helper, abi.encodePacked(FrameConstants.TXPARAM, param));
@@ -15,7 +16,10 @@ library Frames {
     }
 
     function hasClaim(address helper, address proof, bytes32 key, uint256 digest) internal view returns (bool) {
-        return _read(helper, abi.encodePacked(FrameConstants.HASCLAIM, uint256(uint160(proof)), key, digest)) == 1;
+        // HASCLAIM exceptionally halts outside a frame transaction. Bound that cost for ordinary ERC-1271 calls.
+        bytes memory input = abi.encodePacked(FrameConstants.HASCLAIM, uint256(uint160(proof)), key, digest);
+        (bool ok,) = helper.staticcall{gas: 20_000}(input);
+        return ok && LowLevelCall.returnDataSize() == 32 && abi.decode(LowLevelCall.returnData(), (uint256)) == 1;
     }
 
     function approve(address helper, uint256 scope) internal {

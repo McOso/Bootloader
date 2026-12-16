@@ -31,6 +31,7 @@ const yul = name => deploy("0x" + frameCode.match(new RegExp(name + '\\s*=\\s*he
 const frameHelper = yul("FRAME_HELPER");
 const sphincsProof = yul("LEAN_SPHINCS_PROOF");
 const frameClaims = contract("FrameClaims", [frameHelper, sphincsProof, ecdsa, sphincs]);
+const nativeFrameClaims = contract("FrameClaims", [frameHelper, toBeHex(0x81a3, 20), ecdsa, sphincs]);
 const signers = "tuple(address verifier,bytes key)[]";
 const owner = new Wallet(toBeHex(0xa11ce, 32)).address;
 const initial = [[ecdsa, owner]];
@@ -81,6 +82,8 @@ console.log(JSON.stringify({
   transport4337: contract("Transport4337"), transport7710: contract("Transport7710"),
   transport1271: contract("Transport1271"), delegationManager,
   transportFrames: contract("TransportFrames", [frameClaims]), frameHelper, sphincsProof, frameClaims,
+  nativeFrameClaims, transport1271Frames: contract("Transport1271Frames", [nativeFrameClaims]),
+  transportFramesNative: contract("TransportFrames", [nativeFrameClaims]),
   adapter4337: contract("Factory4337", [factory, senderCreator], "FactoryAdapters"),
   adapterFrames: contract("FactoryFrames", [factory]),
   frameSigHash: keccak256(concat(["0x06", tx])), sphincsProxy: predict(pq),
