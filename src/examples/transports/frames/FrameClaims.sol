@@ -2,16 +2,17 @@
 pragma solidity ^0.8.28;
 
 import {IERC7913SignatureVerifier} from "@openzeppelin/contracts/interfaces/IERC7913.sol";
+import {Bytes} from "@openzeppelin/contracts/utils/Bytes.sol";
 import {FrameConstants} from "../../ExampleConstants.sol";
 import {Frames} from "./Frames.sol";
 import {IFrameVerifier} from "./IFrameVerifier.sol";
 import {Signer} from "../../../auth/Signer.sol";
 import {ITransportAccount} from "../ITransportAccount.sol";
-import {IFrameValidation} from "./IFrameValidation.sol";
+import {IFrameMessageValidation} from "./IFrameValidation.sol";
 
 /// @notice Pinned EIP-8141 instructions and claim rules, independent of ERC-7913 verification.
 /// The account calls this contract statically. It has no access to the account's storage.
-contract FrameClaims is IFrameValidation {
+contract FrameClaims is IFrameMessageValidation {
     using Frames for address;
 
     address public immutable frameHelper;
@@ -27,7 +28,11 @@ contract FrameClaims is IFrameValidation {
 
     constructor(address helper, address proof, address secp, address sphincs) {
         require(helper != address(0) && helper.code.length != 0, NotDeployed(helper));
-        require(proof != address(0) && proof.code.length != 0, NotDeployed(proof));
+        // A native PROOF verifier has no callable EVM code. All other targets must be deployed.
+        require(
+            proof != address(0) && (proof == FrameConstants.LEANSPHINCS_VERIFIER || proof.code.length != 0),
+            NotDeployed(proof)
+        );
         require(secp != address(0) && secp.code.length != 0, NotDeployed(secp));
         require(sphincs != address(0) && sphincs.code.length != 0, NotDeployed(sphincs));
         require(secp != sphincs, InvalidFrame());
@@ -43,7 +48,7 @@ contract FrameClaims is IFrameValidation {
             return (FrameConstants.SECP256K1_VERIFIER, bytes32(uint256(uint160(bytes20(key)))));
         }
         if (address(verifier) == sphincsVerifier) {
-            if (key.length != 36) return (address(0), 0);
+            if (key.length != 36 || bytes18(Bytes.slice(key, 18)) == 0) return (address(0), 0);
             return (sphincsProof, keccak256(key));
         }
         (bool ok, bytes memory data) = address(verifier).staticcall(abi.encodeCall(IFrameVerifier.frameClaim, key));
@@ -52,11 +57,22 @@ contract FrameClaims is IFrameValidation {
     }
 
     function validateFrame() external view returns (uint256 scope) {
-        Signer[] memory active = ITransportAccount(msg.sender).signers();
-        require(active.length != 0, InvalidFrame());
         uint256 index = frameHelper.txParam(FrameConstants.CURRENT_FRAME_INDEX);
         _requireFinalSelfCall(index + 1);
-        uint256 digest = frameHelper.txParam(FrameConstants.SIG_HASH);
+        _requireClaims(frameHelper.txParam(FrameConstants.SIG_HASH));
+        scope = frameHelper.frameParam(FrameConstants.ALLOWED_SCOPE, index);
+        require(scope != 0, InvalidFrame());
+    }
+
+    /// @notice Check a message for the calling account. This never approves a transaction or payment.
+    function validateMessage(bytes32 digest) external view returns (bool) {
+        _requireClaims(uint256(digest));
+        return true;
+    }
+
+    function _requireClaims(uint256 digest) private view {
+        Signer[] memory active = ITransportAccount(msg.sender).signers();
+        require(active.length != 0, InvalidFrame());
         bytes32[] memory seen = new bytes32[](active.length);
         for (uint256 i; i < active.length; ++i) {
             (address proof, bytes32 key) = frameClaim(active[i].verifier, active[i].key);
@@ -68,8 +84,6 @@ contract FrameClaims is IFrameValidation {
             seen[i] = claim;
             require(frameHelper.hasClaim(proof, key, digest), MissingClaim(proof, key));
         }
-        scope = frameHelper.frameParam(FrameConstants.ALLOWED_SCOPE, index);
-        require(scope != 0, InvalidFrame());
     }
 
     /// @dev This account permits only a single SENDER self-call after VERIFY.

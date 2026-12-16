@@ -30,8 +30,8 @@ contract DeploymentTest is AccountSetup {
         assertEq(address(adapterFrames), 0xC2f66a78C0F12Fdda77ff7C36eFBBF0E473815a8);
         assertEq(module4337, 0x27aBbf3447f0B74c111dA943C0995Cc252cA1a3A);
         assertEq(module7710, 0x5766Ca2C9993E739c8D6d54e586125E83B76A76e);
-        assertEq(moduleFrames, 0x8E41a0e3A4038B5b03C57300b6c1BecfF2C57d67);
-        assertEq(address(claims), 0x9c49331b1c3F7A71080dBcbBf054e1010C734A7f);
+        assertEq(moduleFrames, 0x486e785c9794a8593e364639466B3042EA99258a);
+        assertEq(address(claims), 0xc501684e199063763345858082D2F20183D8e92D);
         assertEq(address(core), 0x2a98f8e01A3703E4b37df0882811c315FE4372ee);
         assertEq(address(ecdsaVerifier), 0x2d2ABc8a36110D6fF80C1574143A31350F831e73);
         assertEq(address(sphincsVerifier), 0xc926c2a8ca99dC037e3664e25018b3E6fe7c5A13);

@@ -51,6 +51,7 @@ A configuration is `(address module, bytes4[] selectors, address executor)`. The
 | [Transport4337](src/examples/transports/Transport4337.sol) | `validateUserOp`, `entryPoint`, `executionHash`, `validationUpdateHash` | EntryPoint v0.9 with the matching pending UserOp |
 | [TransportFrames](src/examples/transports/frames/TransportFrames.sol) | `verifyFrame`, `frameLogic` | None. An approved SENDER frame calls the proxy directly. |
 | [Transport1271](src/examples/transports/Transport1271.sol) | `isValidSignature` | None. The caller and message are signed. |
+| [Transport1271Frames](src/examples/transports/frames/Transport1271Frames.sol) | `isValidSignature` | None. Alternative to Transport1271 supporting both inline signatures and explicit message claims. |
 | [Transport7710](src/examples/transports/Transport7710.sol) | `redeemDelegations`, `executeFromExecutor` | The selected delegation manager, for `executeFromExecutor` only |
 
 For a custom transport, deploy the module, choose its selectors and optionally assign an executor. A module that only handles selectors can inherit [Transport](src/examples/transports/Transport.sol). To expose `execute` to an external executor, inherit [BatchTransport](src/examples/transports/BatchTransport.sol) and implement `_authorizeExecution()`. The [account interface](src/examples/transports/ITransportAccount.sol) exposes the current signer list, authority and executor bindings without requiring modules to know the storage layout. See `CustomTransport` in the [module tests](test/AccountModular.t.sol).
@@ -300,6 +301,19 @@ Deploy `FrameClaims(helper, proof, secpVerifier, sphincsVerifier)` with separate
 
 The [Cancun model](test/helpers/FrameSetup.sol) follows [EIP-8141 at 7dbd3287](https://github.com/ethereum/EIPs/blob/7dbd3287/EIPS/eip-8141.md). A failed VERIFY unwinds DEFAULT deployment. A failed SENDER consumes the protocol nonce and reverts that call. State changes run in the authorized SENDER self-call. The model omits client fees and state-gas accounting. The [helper](src/examples/transports/frames/FrameHelper.yul) and [test creation code](test/fixtures/FrameCode.sol) come from [9b9fda7](https://github.com/ethereum/lean-account/tree/9b9fda777ffcbdd70bfe8a6920f2debe82c12895).
 
+For [native leanSPHINCS](https://github.com/ethereum/EIPs/blob/2a8d5a46622e01fe04eb602965c33fdd1cc6d57f/EIPS/eip-8141.md), pass `address(0x81a3)` as `proof` only on a chain implementing that protocol verifier. It needs no EVM bytecode. The deployed Yul proof contract remains an alternative. The verifier address is part of the claim; the two are not interchangeable. Check the chain revision and the helper and validator deployments before installing either route.
+
+### ERC-1271 message proofs
+
+Install **one** `isValidSignature` route via `TransportConfigs.erc1271(module)`. `Transport1271` stays inline-only. For the dual path, deploy `Transport1271Frames(frameClaims)` with the chosen validator. The delegator need not install the transaction-sender `TransportFrames` module.
+
+Both paths check every current signer over the same EIP-712 `AccountSignature(bytes32 state,address caller,bytes32 hash)` in the proxy's Bootloader domain. The state commits to the implementation, update nonce and ordered signer list. The caller is the contract actually querying ERC-1271. This is not an EIP-8130 keystore envelope.
+
+- **Inline:** pass the usual ordered `uint16_be(length) || signature` proofs. No Frames instructions run. Use this for ordinary `eth_call` and non-Frames chains, with the correct caller and callable ERC-7913 verifiers.
+- **Claims:** pass exactly `0x01`, too short to be a framed proof. The validator derives the distinct verifier/key pairs from account state and checks `HASCLAIM` for each over the **explicit wrapped message digest**. A missing claim, unsupported key or unavailable instruction fails validation; there is no retry with weaker authorization. The sender's zero-message proof is separate. Message validation never calls `APPROVE` or consumes a nonce.
+
+The next check under this policy rejects old signatures after a successful migration, rotation or transport change because `updateNonce` advances. The [signed round-trip test](test/Transport1271Frames.t.sol) goes from AccountModular to bare Bootloader (no ERC-1271) and back with the same keys. Old signatures stay invalid; a reverted migration preserves them. Other implementations define their own policies. ERC-1271 cannot retire one-time transaction keys; do not reuse such credentials for message signing.
+
 ### ERC-7710 with MetaMask Delegation Framework
 
 Use the [published v1.3.0 singleton](https://github.com/MetaMask/delegation-framework/blob/v1.3.0/documents/Deployments.md) at `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` on supported chains. No account-local manager deployment is needed. **Choosing a manager grants execution authority.** Verify its code on the intended chain. For a contract delegator, install both routes:
@@ -329,6 +343,22 @@ For contract delegators, the [manager](https://github.com/MetaMask/delegation-fr
 
 The callback supports default and TRY modes for packed singles (`target[20] || value[32] || calldata`) and canonical nonempty batches (`abi.encode(calls)`). Zero and self targets are forbidden. Default failures revert atomically. TRY returns per-call results and emits `TryExecuteUnsuccessful` on failure; caveats can further restrict modes. Account self-execution and ERC-4337 remain atomic-only.
 
+#### Moving signed delegations into PROOF frames
+
+On a compatible Frames chain, [liftDelegationProofs](src/examples/delegation-proofs.cjs) takes `redeemDelegations` calldata and snapshots of the delegators at the same block. Use the external manager address even when calling through a forwarding wallet.
+
+```js
+const { liftDelegationProofs } = require("./src/examples/delegation-proofs.cjs");
+const { data: cropped, proofs } = liftDelegationProofs({
+  chainId, manager, data,
+  accounts: [{ address: delegator, module, authorityHash, signers }]
+});
+```
+
+Read `module` from `transportFor(0x1626ba7e)`, `authorityHash` from `authorityHash()` and `signers` from `signers()`. The example only converts the [native module and built-in verifier addresses](src/examples/vectors.json). Other accounts and unsupported signer sets stay inline. For each converted delegation it replaces `signature` with `0x01` and returns the additional `(verifier, key, message, proof)` records. It checks the leanSPHINCS encoding, leaving cryptographic verification to the protocol. Keep the full original delegation for non-Frames use.
+
+Include the proofs **before** VERIFY, retain the redeemer's own proof over the transaction signing hash, and sign the final frame list with `cropped` as the redemption calldata. See the [signed transaction builder](script/frame-1271-fixture.cjs). This moves proof bytes, not signing authority. Without aggregation, smaller manager calldata need not reduce total transaction size or billed gas.
+
 ## Local checks
 
 Use Foundry 1.9.0 and Solidity 0.8.28 with the pinned libraries.
@@ -347,14 +377,19 @@ forge build --sizes
 
 The [delegation checks](script/check-destinations.sh) verify the `lib/delegation-framework` pin and replay MetaMask's published CREATE2 inputs for the singleton and three enforcers on a local EVM. The release pins solc 0.8.23, so the 0.8.28 project uses its ABI and deployment bytecode directly. No nested Framework submodules, RPC, or browser extension are needed.
 
-To reproduce the [deployment vectors](script/deployment-vectors.cjs) and run the optional Anvil RPC comparison, install ethers in a temporary directory after building.
+To reproduce the [deployment vectors](script/deployment-vectors.cjs) and run the optional Anvil and Frames checks, install ethers in a temporary directory after building. The Frames replay also needs [uv](https://docs.astral.sh/uv/).
 
 ```sh
 deps=$(mktemp -d)
 npm install --prefix "$deps" --no-save ethers@6.16.0
 NODE_PATH="$deps/node_modules" node script/deployment-vectors.cjs | diff - src/examples/vectors.json
 NODE_PATH="$deps/node_modules" ./script/measure-first-use.sh --estimate
+NODE_PATH="$deps/node_modules" uv run script/check-frame-1271.py
 ```
+
+The optional [ERC-1271 replay](script/check-frame-1271.py) loads a pre-redemption Foundry snapshot into the [pinned Ethereum execution specs](https://github.com/ethereum/execution-specs/tree/7577049e27dc1fb9bd1ea645e5df1cb584c72a50). It compares the same one-call grant inline and with native proofs for leanSPHINCS-only and hybrid delegators. Missing-proof cases expect a failed SENDER and no application call. This runs locally with real draft opcodes and fee accounting, not a public mempool or an extension.
+
+For the leanSPHINCS-only delegator and an ECDSA redeemer, moving the proof reduced manager calldata from 6,916 to 1,284 bytes and SENDER execution from 342,916 to 174,447 gas. The full transaction grew from 7,177 to 7,326 bytes. The calldata floor applied in both runs: billed gas **rose** from 761,952 to 771,488. Neither run used aggregation.
 
 The [RPC check](script/check-estimation.cjs) observed these `preOpGas` values on a deployed account using a pre-verification gas field of 60,000. The dummy signature produced zero new marker calls. Both other runs executed the marker once. No RPC simulation persisted a write.
 
@@ -379,7 +414,8 @@ The factory builds the ERC-7821 envelope internally, so the first-use UserOp siz
 | AccountModular | 18,913 | +3,376 |
 | Transport4337 | 5,332 | 0 |
 | Transport1271 | 1,642 | 0 |
+| Transport1271Frames | 1,849 | New |
 | Transport7710 | 2,985 | 0 |
 | TransportFrames | 834 | 0 |
-| FrameClaims | 2,322 | 0 |
+| FrameClaims | 2,771 | +449 |
 | Each factory adapter | 1,006 | 0 |
